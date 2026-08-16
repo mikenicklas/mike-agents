@@ -1,0 +1,13 @@
+{
+	email {$ACME_EMAIL}
+}
+
+{$PASEO_HOSTNAME} {
+	encode zstd gzip
+
+	reverse_proxy paseo:6767 {
+		# Agent output is streamed. Without this Caddy buffers the response and
+		# the UI appears to freeze mid-run.
+		flush_interval -1
+	}
+}

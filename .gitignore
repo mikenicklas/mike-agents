@@ -1,0 +1,7 @@
+# Secrets
+.env
+
+# Runtime state -- lives on the droplet only.
+# paseo-home/ holds agent OAuth tokens and daemon state; workspace/ holds clones.
+paseo-home/
+workspace/
