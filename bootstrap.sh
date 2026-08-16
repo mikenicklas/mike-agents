@@ -59,20 +59,14 @@ if ! dpkg -l unattended-upgrades >/dev/null 2>&1; then
 fi
 dpkg-reconfigure -f noninteractive unattended-upgrades
 
-log "Creating data directories"
-# The container's daemon runs as uid/gid 1000. Bind mounts must be writable by
-# it or every agent action fails with EACCES.
-mkdir -p "$REPO_DIR/paseo-home" "$REPO_DIR/workspace"
-chown -R 1000:1000 "$REPO_DIR/paseo-home" "$REPO_DIR/workspace"
-ls -ld "$REPO_DIR/paseo-home" "$REPO_DIR/workspace"
-
 log "Checking .env"
 if [[ ! -f "$REPO_DIR/.env" ]]; then
   cp "$REPO_DIR/.env.example" "$REPO_DIR/.env"
   chmod 600 "$REPO_DIR/.env"
-  warn "Created .env from the example. Edit it before starting:"
-  warn "  - set PASEO_HOSTNAME to your real domain"
-  warn "  - set PASEO_PASSWORD (openssl rand -base64 24)"
+  warn "Created .env from the example. Edit it, then re-run this script:"
+  warn "  - DATA_DIR    your volume mount, or . for the droplet disk"
+  warn "  - PASEO_HOSTNAME  your real domain"
+  warn "  - PASEO_PASSWORD  openssl rand -base64 24"
 else
   chmod 600 "$REPO_DIR/.env"
   missing=0
@@ -84,6 +78,36 @@ else
   done
   [[ $missing -eq 0 ]] && echo ".env looks complete"
 fi
+
+log "Creating data directories"
+# shellcheck disable=SC1091
+DATA_DIR="$(grep -E '^DATA_DIR=' "$REPO_DIR/.env" 2>/dev/null | tail -1 | cut -d= -f2- | tr -d '"'"'"' ')"
+DATA_DIR="${DATA_DIR:-.}"
+[[ "$DATA_DIR" == "." ]] && DATA_DIR="$REPO_DIR"
+
+if [[ "$DATA_DIR" != "$REPO_DIR" ]]; then
+  if [[ ! -d "$DATA_DIR" ]]; then
+    warn "DATA_DIR=$DATA_DIR does not exist."
+    warn "If you attached a Block Storage volume, check the mount name:  lsblk"
+    warn "Fix DATA_DIR in .env and re-run. Not creating it -- a plain directory"
+    warn "here would silently put all your data on the droplet disk instead."
+    exit 1
+  fi
+  if command -v mountpoint >/dev/null 2>&1 && ! mountpoint -q "$DATA_DIR"; then
+    warn "$DATA_DIR exists but is NOT a mount point."
+    warn "Your volume is probably not mounted -- data would land on the droplet"
+    warn "disk. Check 'lsblk' and /etc/fstab, or set DATA_DIR=. deliberately."
+  fi
+fi
+
+# The container's daemon runs as uid/gid 1000. These must be writable by it or
+# every agent action fails with EACCES.
+mkdir -p "$DATA_DIR/paseo-home" "$DATA_DIR/workspace"
+chown -R 1000:1000 "$DATA_DIR/paseo-home" "$DATA_DIR/workspace"
+ls -ld "$DATA_DIR/paseo-home" "$DATA_DIR/workspace"
+echo
+echo "Space available to agents:"
+df -h "$DATA_DIR" | tail -2
 
 log "Done"
 cat <<'EOF'

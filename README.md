@@ -10,7 +10,14 @@ laptop.
 
 - Image: **Marketplace → Docker**
 - Size: **2 GB / 1 vCPU** (~$12/mo). The $6 tier OOMs during the build.
+- **Additional storage → Add Volume**, 25 GiB, "Automatically format & mount"
 - Auth: SSH key
+
+> Attach the volume **now**. DO only auto-formats and auto-mounts at creation
+> time; adding one later means `mkfs` and `/etc/fstab` by hand. It costs
+> $0.10/GiB/mo, expands live without downtime, and keeps repos and worktrees off
+> the droplet's 50 GB disk — which you can only grow by paying for a bigger
+> droplet. It mounts at `/mnt/<volume-name>`; `lsblk` confirms.
 
 **2. DNS** — point an A record at the droplet IP. Wait for `dig +short paseo.yourdomain.com`.
 
@@ -19,9 +26,11 @@ laptop.
 ```bash
 git clone https://github.com/mikenicklas/mike-agents.git /opt/mike-agents
 cd /opt/mike-agents
-./bootstrap.sh                  # swap, firewall, dirs, .env
+./bootstrap.sh                  # pass 1: swap, firewall, writes .env
+lsblk                           # confirm your volume's mount path
 openssl rand -base64 24         # password for the next step
-nano .env                       # set PASEO_HOSTNAME, ACME_EMAIL, PASEO_PASSWORD
+nano .env                       # DATA_DIR, PASEO_HOSTNAME, ACME_EMAIL, PASEO_PASSWORD
+./bootstrap.sh                  # pass 2: validates the volume, creates dirs
 docker compose up -d --build    # ~5-10 min on 1 vCPU
 ```
 
@@ -74,11 +83,14 @@ isolation** when creating a workspace so each task gets its own branch.
 docker compose logs -f paseo              # logs
 docker compose exec -u paseo paseo bash   # shell
 docker compose build --pull --no-cache && docker compose up -d   # update Paseo + agents
-rsync -az root@DROPLET_IP:/opt/mike-agents/paseo-home/ ./backup/ # back up logins + state
+rsync -az root@DROPLET_IP:/mnt/paseo_data/paseo-home/ ./backup/  # back up logins + state
+df -h /mnt/paseo_data                     # volume usage; expand in the DO panel
+docker system prune -a                    # reclaim droplet disk (images, not data)
 ```
 
-Turn on DigitalOcean backups ($2.40/mo). `paseo-home/` is the only irreplaceable
-directory.
+`paseo-home/` is the only irreplaceable directory. Droplet backups ($2.40/mo)
+**do not cover Block Storage** — snapshot the volume separately, or rely on the
+rsync above.
 
 ## Troubleshooting
 
@@ -90,7 +102,9 @@ directory.
 | No certificate | DNS not resolving, or port 80 blocked |
 | Codex stuck on `localhost:1455` | You ran plain `codex login`; use `--device-auth` |
 | Logins gone after rebuild | You logged in as root, not `-u paseo` |
-| `EACCES` in agents | `chown -R 1000:1000 paseo-home workspace` |
+| `EACCES` in agents | `chown -R 1000:1000 $DATA_DIR/{paseo-home,workspace}` |
+| Volume not mounted | `lsblk`, check `/etc/fstab`; `DATA_DIR` must match the mount |
+| Out of space | `df -h` — expand the volume in the DO panel, or `docker system prune -a` |
 | Build killed | Out of memory — check `swapon --show` |
 
 ## Notes

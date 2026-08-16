@@ -24,12 +24,16 @@ services:
       # credentials, so setting one would silently bill the API instead of using
       # the plan you're paying for.
     volumes:
+      # DATA_DIR is where the growing data lives -- set it to your Block Storage
+      # mount (e.g. /mnt/paseo_data) in .env, or leave it as `.` to use the
+      # droplet's own disk. Docker images stay on the droplet disk either way.
+      #
       # Daemon state, agent OAuth tokens, gh + git config, shell history.
       # THIS is the directory to back up.
-      - ./paseo-home:/home/paseo
-      # Where your repos get cloned. Agents can read and write anything here
-      # and nothing outside it.
-      - ./workspace:/workspace
+      - ${DATA_DIR:-.}/paseo-home:/home/paseo
+      # Repos, git worktrees and node_modules -- the unbounded one. Agents can
+      # read and write anything here and nothing outside it.
+      - ${DATA_DIR:-.}/workspace:/workspace
     # Deliberately no published `ports:` -- the daemon is only reachable over the
     # internal compose network. Caddy is the single front door.
     expose:
