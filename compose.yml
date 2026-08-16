@@ -18,10 +18,11 @@ services:
       PASEO_TRUSTED_PROXIES: loopback,172.16.0.0/12
       # Agents are upgraded by rebuilding the image, not in-place at runtime.
       DISABLE_AUTOUPDATER: "1"
-      # Optional. Only needed if you authenticate an agent with an API key
-      # instead of a subscription login. Leave unset in .env to use OAuth.
-      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
-      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      # Deliberately NO ANTHROPIC_API_KEY / OPENAI_API_KEY here. Every agent
+      # signs in with its own subscription OAuth (see README -> "Signing the
+      # agents in"). Claude Code ranks ANTHROPIC_API_KEY *above* subscription
+      # credentials, so setting one would silently bill the API instead of using
+      # the plan you're paying for.
     volumes:
       # Daemon state, agent OAuth tokens, gh + git config, shell history.
       # THIS is the directory to back up.
@@ -33,11 +34,6 @@ services:
     # internal compose network. Caddy is the single front door.
     expose:
       - "6767"
-    # Uncomment ONLY while running `codex login`, which needs an OAuth callback
-    # on localhost:1455. See README -> "Signing in to Codex". Re-comment and
-    # `docker compose up -d` afterwards.
-    # ports:
-    #   - "127.0.0.1:1455:1455"
 
   caddy:
     image: caddy:2-alpine

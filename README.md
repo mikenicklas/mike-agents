@@ -120,11 +120,25 @@ Then open **`https://paseo.yourdomain.com`** and enter your `PASEO_PASSWORD`.
 
 ## 7. Signing the agents in
 
-The web UI is up but the agents have no credentials yet. Do this once; everything
-lands in `/home/paseo` and survives restarts and rebuilds.
+The web UI is up but the agents have no credentials yet.
 
-Get a root shell in the container **as the `paseo` user** (this matters — as root
-the credentials land in the wrong home directory):
+**Every agent here signs in with your existing subscription — no API keys.** All
+four flows below are the same shape: the CLI prints a URL and a short one-time
+code, you open the URL on your phone or laptop, and you type the code in. Nothing
+needs a browser on the droplet, and nothing needs an SSH tunnel.
+
+Do it once. Credentials land under `/home/paseo` and survive restarts, reboots
+and image rebuilds:
+
+| Agent | Credential file |
+| --- | --- |
+| Claude Code | `/home/paseo/.claude/.credentials.json` (mode `0600`) |
+| Codex | `/home/paseo/.codex/auth.json` |
+| OpenCode | `/home/paseo/.local/share/opencode/` |
+| GitHub | `/home/paseo/.config/gh/hosts.yml` |
+
+Get a shell in the container **as the `paseo` user** — as root the credentials
+land in the wrong home directory and vanish on the next restart:
 
 ```bash
 docker compose exec -u paseo paseo bash
@@ -149,47 +163,74 @@ gh auth setup-git      # makes plain `git clone/push` use the same credential
 `gh auth login` prints a one-time code and a URL. Open the URL on your laptop,
 paste the code. No callback port needed.
 
-### Claude Code
+### Claude Code — Pro or Max subscription
 
 ```bash
 claude
 ```
 
-It prints a URL and waits for a code. Open the URL on your laptop, approve, paste
-the code back. Type `/exit` when you land in the prompt.
+On first launch it tries to open a browser, which doesn't exist here. Press **`c`**
+to copy the login URL, open it on your phone or laptop, and sign in.
 
-### Codex
+Because the browser can't reach Claude Code's local callback server — expected in
+SSH sessions and containers — it will show you a **login code** instead of
+redirecting. Paste that back at the `Paste code here if prompted` prompt. You'll
+see `Login successful`; press Enter, then `/exit`.
 
-Codex's OAuth flow redirects to `http://localhost:1455`, which does not exist on
-a headless droplet. Two options:
+> Logins expire. Claude Code warns you (`Your login expires in 3 days · run
+> /login to renew`) and `/status` shows the state. For a session running
+> unattended, renewing early matters — an expired credential stalls an in-flight
+> agent until you sign in again.
 
-**Option A — API key (simplest).** Put `OPENAI_API_KEY=sk-...` in `.env`, then
-`docker compose up -d`. Nothing else to do.
+### Codex — ChatGPT subscription
 
-**Option B — ChatGPT subscription login.** Tunnel port 1455 through SSH:
+**First, enable device code login.** It's off by default and the login will fail
+without it:
 
-1. On the droplet, uncomment the `ports:` block under the `paseo` service in
-   `compose.yml`, then `docker compose up -d`.
-2. On your **laptop**: `ssh -L 1455:127.0.0.1:1455 root@YOUR_DROPLET_IP`
-3. In that SSH session: `docker compose -f /opt/mike-agents/compose.yml exec -u paseo paseo codex login`
-4. Open the printed URL in your laptop browser. The callback now reaches the
-   container through the tunnel.
-5. Re-comment the `ports:` block and `docker compose up -d`.
+- Personal account: ChatGPT → **Settings → Security → enable device code authorization**
+- Workspace account: it lives in workspace permissions and needs an admin
+
+Then:
+
+```bash
+codex login --device-auth
+```
+
+Codex prints a link and a one-time code that **expires in 15 minutes**. Open the
+link, sign in, enter the code. The CLI's own help text confirms this is the
+supported path: *"On a remote or headless machine? Use `codex login --device-auth`
+instead."*
+
+> If you ever see it try to reach `http://localhost:1455`, you ran plain
+> `codex login` — that's the browser-callback flow and it can't work here. Cancel
+> and re-run with `--device-auth`.
 
 ### OpenCode
 
 ```bash
-opencode auth login
+opencode
 ```
 
-Pick a provider and paste its API key.
+Then run `/connect` and pick your provider. OpenCode supports subscription OAuth,
+not just API keys — choose **Claude Pro/Max** for Anthropic or **ChatGPT
+Plus/Pro** for OpenAI rather than "Manually enter API Key". GitHub Copilot uses a
+device code at `github.com/login/device`.
 
 ### Verify
 
+Check that each CLI is actually signed in, not just installed:
+
 ```bash
+gh auth status          # should name your GitHub account
+codex login status      # should show your ChatGPT plan
 claude --version && codex --version && opencode --version
 exit
 ```
+
+For Claude Code, run `claude` and type `/status` — the `Login` row should show
+your account, and there should be **no `API key` row**. If one appears, an
+`ANTHROPIC_API_KEY` leaked into the environment and is outranking your
+subscription; remove it and restart the container.
 
 ---
 
@@ -254,6 +295,12 @@ non-devops setup that is the highest value-per-effort thing you can buy.
 
 | Symptom | Cause / fix |
 | --- | --- |
+| `codex login --device-auth` rejected | Device code authorization isn't enabled. Turn it on in ChatGPT → Settings → Security (workspace accounts need an admin). |
+| Codex login hangs on `localhost:1455` | You ran plain `codex login`. Cancel and use `codex login --device-auth`. |
+| Codex code rejected as expired | The one-time code lasts 15 minutes. Re-run the command for a fresh one. |
+| Claude Code browser never returns | Expected in a container — the browser can't reach the local callback. It shows a code instead; paste it at `Paste code here if prompted`. |
+| Claude Code billing to API instead of your plan | `ANTHROPIC_API_KEY` is set somewhere and outranks subscription OAuth. Check `/status` for an `API key` row. |
+| Agent logins gone after a rebuild | You ran the login as root instead of `-u paseo`, so it wrote outside the mounted home. Redo with `docker compose exec -u paseo paseo bash`. |
 | `403 Invalid Host header` | `PASEO_HOSTNAME` in `.env` doesn't match the domain in the URL. Fix and `docker compose up -d`. |
 | Page loads, spinner never connects | Check `docker compose logs paseo`. Usually a wrong `PASEO_PASSWORD`. |
 | Output freezes mid-run | `flush_interval -1` missing from the Caddyfile — Caddy is buffering the stream. |
@@ -294,4 +341,6 @@ route, the droplet needs to actually stay up.
 - Agents run as the unprivileged `paseo` user, but that is not a sandbox — they
   can reach anything mounted into the container. Keep `/workspace` as the only
   code mount, and don't mount the Docker socket.
-- Paseo never sees your provider API keys; each agent CLI holds its own.
+- Paseo never sees your provider credentials; each agent CLI holds its own
+  subscription OAuth tokens under `/home/paseo`. No API keys are configured
+  anywhere in this repo, so there is no long-lived key to leak.
